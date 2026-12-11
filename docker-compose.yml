@@ -1,11 +1,11 @@
-# Portainer: Stacks → Add stack → Repository (this repo, compose path docker-compose.yml).
-# Portainer builds the image from the Dockerfile here (Docker standalone, not Swarm).
-# Plain Docker: copy .env.example to .env, fill it in, then `docker compose up -d --build`.
+# Portainer: Stacks → Add stack → Repository (this repo, compose path docker-compose.yml),
+# or Web editor (paste this file). Set the variables under "Environment variables".
+# Plain Docker: copy .env.example to .env, fill it in, then `docker compose up -d`.
+# The image is built by GitHub Actions (amd64 + arm64); nothing is built on your Docker host.
 services:
   ytm-cookie-sync:
-    build: .
-    pull_policy: build        # rebuild on every deploy/redeploy (GitOps updates), cached layers are reused
-    image: ytm-cookie-sync:standalone
+    image: ghcr.io/maxg88/ytm-cookie-sync:latest
+    pull_policy: always       # every deploy/update fetches the newest published image
     container_name: ytm-cookie-sync
     restart: unless-stopped
     init: true                # reaps Chromium's child processes

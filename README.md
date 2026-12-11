@@ -78,29 +78,34 @@ The container runs its **own Chromium browser** – a dedicated session that is 
 - Optional: **Home Assistant** for the status sensor and notifications.
 
 ## Deploy
-Configuration goes entirely through **environment variables** ([list](#configuration)). `YTM_MA_URL` and `YTM_MA_TOKEN` are required; the compose files refuse to deploy without them.
+The image is built by GitHub Actions on every change and published as **`ghcr.io/maxg88/ytm-cookie-sync`** (amd64 + arm64, public – no registry login needed). Tags: `latest` (main branch), `sha-<commit>`, and `1.2.3` / `1.2` for version tags. Nothing is built on your Docker host.
+
+Configuration goes entirely through **environment variables** ([list](#configuration)). `YTM_MA_URL` and `YTM_MA_TOKEN` are required; the compose file refuses to deploy without them.
 
 **Create a Music Assistant token first.** In Music Assistant (as an **admin** user): **Settings → Profile → Long-lived access tokens → Create token**, name it e.g. `ytm_cookie_sync`, copy it. *(The token used by the Home Assistant integration is not sufficient – it has no permission to configure providers.)*
 
 ### Option A: Portainer repository stack (recommended)
 1. **Stacks → Add stack → Repository**: enter this repo's URL and set the compose path to `docker-compose.yml`.
 2. Set the environment variables (type them in, or fill in a copy of [`.env.example`](.env.example) and use **Load variables from .env file**).
-3. **Deploy the stack**. Portainer builds the image from the `Dockerfile` (the first build takes a few minutes).
-4. Optional: turn on GitOps updates so a push rebuilds and redeploys the stack. The compose file sets `pull_policy: build`, so every deploy or update rebuilds the image (unchanged layers come from the build cache) instead of reusing an old one.
+3. **Deploy the stack**.
 
 ### Option B: Portainer web editor stack
-1. Build the image once, either:
-   - **Images → Build a new image → Upload**: upload a `.tar` of this repo (e.g. `tar -cf ytm.tar Dockerfile app LICENSE`) and name it `ytm-cookie-sync:standalone`, or
-   - on the Docker host: `docker build -t ytm-cookie-sync:standalone .`
-2. **Stacks → Add stack → Web editor**: paste [`portainer-stack.yml`](portainer-stack.yml), set the variables and deploy.
-3. When you update the stack, leave **Re-pull image** off: the image only exists locally, so a pull fails. To upgrade, rebuild the image and redeploy.
+**Stacks → Add stack → Web editor**: paste [`docker-compose.yml`](docker-compose.yml), set the variables and deploy.
 
 ### Option C: Docker Compose
 ```sh
 cp .env.example .env      # fill it in
-docker compose up -d --build
+docker compose up -d
 docker compose logs -f
 ```
+
+### Updating
+A push to `main` that changes the app or the `Dockerfile` publishes a new `latest` image after a few minutes (see the repo's **Actions** tab). Then click **Pull and redeploy** / **Update the stack** in Portainer (or `docker compose up -d`); the compose file sets `pull_policy: always`, so every deploy fetches the newest image. The Google sign-in survives because it lives in the `ytm-data` volume.
+
+Portainer's automatic GitOps updates only react to commits in the repo, and can redeploy *before* the new image is published, so redeploy by hand after the Actions run has finished. To stay on a fixed version, replace `latest` in the compose file with a `sha-…` or version tag.
+
+### Building the image yourself
+Only needed if you change the code and don't use GitHub Actions: `docker build -t ghcr.io/maxg88/ytm-cookie-sync:latest .` on the Docker host, and remove `pull_policy: always` from the compose file so the local image is used.
 
 ### Networking
 Music Assistant normally runs with `network_mode: host`, so point `YTM_MA_URL` at the host's LAN IP (`http://192.168.1.10:8095`). If both containers share a user-defined network, the service name works too (`http://music-assistant:8095`).
