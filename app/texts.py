@@ -11,7 +11,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "refreshing": "Renewal in progress ({reason})",
         "next_attempt": "{reason} – next renewal attempt in {wait} min",
         "login_required": "The Google session in the app browser is no longer signed in{hint}. "
-                          "Open the YTM Cookie Sync web panel{panel} – the browser starts automatically. "
+                          "Open the YTM Cookie Sync web panel – the browser starts automatically. "
                           "Sign in and confirm on your phone; everything else happens automatically.",
         "consent_hint": " (consent page)",
         "dry_run": "Test mode (dry_run): valid browser cookies found but NOT sent to Music Assistant "
@@ -34,7 +34,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "refreshing": "Erneuerung läuft ({reason})",
         "next_attempt": "{reason} – nächster Erneuerungsversuch in {wait} min",
         "login_required": "Die Google-Sitzung im App-Browser ist nicht mehr angemeldet{hint}. "
-                          "Bitte das Webpanel von YTM Cookie Sync öffnen{panel} – der Browser startet "
+                          "Bitte das Webpanel von YTM Cookie Sync öffnen – der Browser startet "
                           "automatisch. Anmelden und auf dem Handy bestätigen; der Rest läuft von selbst.",
         "consent_hint": " (Einwilligungsseite)",
         "dry_run": "Testmodus (dry_run): gültige Browser-Cookies gefunden, aber NICHT an Music Assistant "
@@ -52,10 +52,9 @@ TEXTS: dict[str, dict[str, str]] = {
 
 
 class Translator:
-    def __init__(self, language: str, panel_url: str = "") -> None:
+    def __init__(self, language: str) -> None:
         self.lang = language if language in TEXTS else "en"
-        self.panel = f" ({panel_url})" if panel_url else ""
 
     def __call__(self, key: str, **kw) -> str:
         text = TEXTS[self.lang].get(key) or TEXTS["en"][key]
-        return text.format(panel=self.panel, **kw)
+        return text.format(**kw) if kw else text

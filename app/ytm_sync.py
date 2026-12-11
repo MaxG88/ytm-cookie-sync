@@ -738,7 +738,7 @@ class Service:
         self.opt = load_options()
         setup_logging(self.opt.get("log_level", "info"))
         self.language = self.opt.get("language", "en")
-        self.t = Translator(self.language, (_env("panel_url") or "").strip())
+        self.t = Translator(self.language)
         Handler.allowed_networks = parse_networks(_env("allowed_networks") or DEFAULT_ALLOWED)
         self.http_port = self.opt["http_port"]
         log.info("Web panel on port %d, allowed networks: %s", self.http_port,

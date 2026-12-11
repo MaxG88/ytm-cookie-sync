@@ -6,7 +6,7 @@ This fork no longer runs as a Home Assistant app; it is a plain Docker container
 - Configuration through `YTM_*` environment variables (or `YTM_<NAME>_FILE` for Docker secrets), validated at startup: invalid values stop the container with a clear `Configuration error: …` message.
 - Home Assistant is optional: `YTM_HA_URL` + `YTM_HA_TOKEN` publish `sensor.ytm_cookie_sync`.
 - Removed built-in notifications (`notify_service`, persistent notification); notify with a Home Assistant automation on the sensor instead (example in the README).
-- Web panel served directly on port 8099, restricted by `YTM_ALLOWED_NETWORKS` (addresses or CIDRs); `YTM_PANEL_URL` is shown in the `login_required` message.
+- Web panel served directly on port 8099, restricted by `YTM_ALLOWED_NETWORKS` (addresses or CIDRs).
 - Commands via `POST /api/<command>` instead of `hassio.addon_stdin`.
 - Docker `HEALTHCHECK` instead of the Supervisor watchdog.
 - Removed the Home Assistant app files (`config.yaml`, `build.yaml`, `repository.yaml`, translations, `DOCS.md`).

@@ -120,7 +120,7 @@ Day to day there is nothing to do. The panel and `sensor.ytm_cookie_sync` show `
 
 ## When Google ends the session (re-login)
 Sooner or later Google may end the session (password change, security review, inactivity, …). Then:
-1. The status changes to `login_required` (panel and Home Assistant sensor – [notify yourself with an automation](#home-assistant-sensor-notifications-commands)). The message includes `YTM_PANEL_URL` if you set it.
+1. The status changes to `login_required` (panel and Home Assistant sensor – [notify yourself with an automation](#home-assistant-sensor-notifications-commands)).
 2. Open the web panel. The browser starts automatically with the Google sign-in page; your e-mail is pre-filled.
 3. Enter your password, confirm on your phone.
 4. The container detects the **new** cookies, finishes the sign-in by itself after ~45 s and hands them to Music Assistant.
@@ -136,7 +136,6 @@ Every variable can also be given as `YTM_<NAME>_FILE=/path/to/file` (Docker secr
 | `YTM_HA_URL` | – | Home Assistant address, e.g. `http://192.168.1.10:8123` (optional, for the sensor) |
 | `YTM_HA_TOKEN` | – | Home Assistant long-lived access token (Profile → Security) |
 | `YTM_ALLOWED_NETWORKS` | all private ranges | Clients allowed to use the web panel: comma-separated addresses or CIDRs, e.g. `192.168.1.17` or `192.168.1.0/24`. Loopback is always allowed |
-| `YTM_PANEL_URL` | – | Panel address shown in the `login_required` message |
 | `YTM_DRY_RUN` | `true` | Check everything, but send nothing to Music Assistant |
 | `YTM_AUTO_CREATE_PROVIDER` | `false` | Create the YouTube Music provider if missing |
 | `YTM_CHECK_INTERVAL_MINUTES` | `30` | Provider status check, 10–1440 (local, no Google requests) |
@@ -166,7 +165,7 @@ With `YTM_HA_URL` and `YTM_HA_TOKEN` set, the container publishes `sensor.ytm_co
 
 Attributes: `message`, `last_check`, `last_ok`, `last_refresh`, `last_refresh_result`, `browser_session`, `provider_state`, `retries`, `pushed_fingerprint` (short hash, never the cookie) and more.
 
-**Notifications** are up to you. This automation notifies when a sign-in is needed or when the last retry failed:
+**Notifications** are up to you. This automation notifies when a sign-in is needed or when the last retry failed; tapping the notification in the Home Assistant companion app opens the web panel (replace the address with yours):
 ```yaml
 automation:
   - alias: "YouTube Music cookie sync needs attention"
@@ -182,6 +181,9 @@ automation:
         data:
           title: "YouTube Music"
           message: "{{ trigger.to_state.attributes.message }}"
+          data:
+            url: "http://192.168.1.10:8099"        # opened on tap (iOS)
+            clickAction: "http://192.168.1.10:8099" # opened on tap (Android)
 ```
 
 **Commands** (`login`, `login_done`, `check`, `refresh`) are the panel buttons, also available over HTTP from allowed clients:
