@@ -1,0 +1,34 @@
+# Portainer: Stacks → Add stack → Web editor. Paste this file.
+# Build the image first (Images → Build a new image, name ytm-cookie-sync:standalone; see README),
+# and leave "Re-pull image" off when updating the stack (the image only exists locally).
+# Set the variables under "Environment variables" or load a filled-in copy of .env.example.
+services:
+  ytm-cookie-sync:
+    image: ytm-cookie-sync:standalone
+    container_name: ytm-cookie-sync
+    restart: unless-stopped
+    init: true                # reaps Chromium's child processes
+    ports:
+      - "${YTM_PORT:-8099}:8099"   # web panel (sign-in + status), LAN only
+    volumes:
+      - ytm-data:/data        # Chromium profile = live Google session; keep backups encrypted
+    environment:
+      YTM_MA_URL: ${YTM_MA_URL:?set YTM_MA_URL in the stack's environment variables}
+      YTM_MA_TOKEN: ${YTM_MA_TOKEN:?set YTM_MA_TOKEN in the stack's environment variables}
+      YTM_YT_USERNAME: "${YTM_YT_USERNAME:-}"
+      YTM_HA_URL: "${YTM_HA_URL:-}"
+      YTM_HA_TOKEN: "${YTM_HA_TOKEN:-}"
+      YTM_ALLOWED_NETWORKS: "${YTM_ALLOWED_NETWORKS:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+      YTM_PANEL_URL: "${YTM_PANEL_URL:-}"
+      YTM_DRY_RUN: "${YTM_DRY_RUN:-true}"
+      YTM_AUTO_CREATE_PROVIDER: "${YTM_AUTO_CREATE_PROVIDER:-false}"
+      YTM_CHECK_INTERVAL_MINUTES: "${YTM_CHECK_INTERVAL_MINUTES:-30}"
+      YTM_DEEP_CHECK_HOURS: "${YTM_DEEP_CHECK_HOURS:-12}"
+      YTM_MAX_RETRIES: "${YTM_MAX_RETRIES:-3}"
+      YTM_MA_INSTANCE_ID: "${YTM_MA_INSTANCE_ID:-}"
+      YTM_LANGUAGE: "${YTM_LANGUAGE:-en}"
+      YTM_LOG_LEVEL: "${YTM_LOG_LEVEL:-info}"
+      TZ: "${TZ:-America/Toronto}"
+
+volumes:
+  ytm-data:

@@ -3,7 +3,7 @@ the Music Assistant "YouTube Music" provider when needed.
 
 Principles:
 - No passwords, no automated Google sign-in, no CAPTCHA/2FA circumvention. The user
-  signs in interactively (noVNC via Home Assistant ingress).
+  signs in interactively (noVNC in the container's web panel).
 - Cookies, tokens and authorization headers are never logged (only names, count and a
   short SHA-256 fingerprint).
 - Cookies are read directly from the Chromium profile database. The browser is NOT
@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.server
+import ipaddress
 import json
 import logging
 import os
@@ -49,13 +50,11 @@ try:
 except ZoneInfoNotFoundError:
     TZ = ZoneInfo("UTC")
 
-OPTIONS_FILE = "/data/options.json"
-STATE_FILE = "/data/state.json"
-PROFILE_DIR = "/data/chromium"
+DATA_DIR = os.environ.get("YTM_DATA_DIR", "/data").rstrip("/") or "/data"
+STATE_FILE = f"{DATA_DIR}/state.json"
+PROFILE_DIR = f"{DATA_DIR}/chromium"
 VNC_PORT = 5900
-HTTP_PORT = 8099
 LOGIN_DISPLAY = ":99"
-INGRESS_PROXY_IP = "172.30.32.2"
 NOVNC_DIR = "/usr/share/novnc"
 MA_POLL = 15                        # seconds: Music Assistant restart detection
 AUTO_FINISH_DELAY = 45              # seconds of stable new sign-in before auto-finish
@@ -66,6 +65,114 @@ MIN_BROWSER_INTERVAL = 30 * 60      # at most one cookie check every 30 min
 LOGIN_TIMEOUT = 30 * 60             # sign-in mode ends after 30 min at the latest
 LOGIN_REQUIRED_RECHECK = 24 * 3600  # signed-out session: check only once a day
 BACKOFF = (5 * 60, 15 * 60, 45 * 60, 90 * 60)
+
+# Clients allowed to use the web panel (comma-separated addresses or CIDRs); loopback is always allowed.
+DEFAULT_ALLOWED = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+# Option defaults. Every option can be set with an environment variable YTM_<OPTION>
+# (e.g. YTM_MA_TOKEN), or YTM_<OPTION>_FILE pointing to a file (Docker secrets).
+OPTION_DEFAULTS: dict = {
+    "ma_url": "",
+    "ma_token": "",
+    "yt_username": "",
+    "language": "en",
+    "check_interval_minutes": 30,
+    "deep_check_hours": 12,
+    "max_retries": 3,
+    "auto_create_provider": False,
+    "dry_run": True,
+    "ma_instance_id": "",
+    "log_level": "info",
+    "http_port": 8099,
+}
+OPTION_RANGES = {"check_interval_minutes": (10, 1440), "deep_check_hours": (0, 168), "max_retries": (1, 10),
+                 "http_port": (1, 65535)}
+OPTION_CHOICES = {"language": ("en", "de"), "log_level": ("debug", "info", "warning", "error")}
+TRUE_WORDS = ("1", "true", "yes", "on")
+FALSE_WORDS = ("0", "false", "no", "off")
+
+
+# --------------------------------------------------------------------------- configuration
+class ConfigError(Exception):
+    """Invalid configuration: the service refuses to start and prints this message."""
+
+
+def _env(name: str) -> str | None:
+    """Value of YTM_<NAME>, or the contents of the file named by YTM_<NAME>_FILE."""
+    var = f"YTM_{name.upper()}"
+    val = os.environ.get(var)
+    if val is not None:
+        return val
+    path = os.environ.get(f"{var}_FILE")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError as err:
+            raise ConfigError(f"{var}_FILE: cannot read {path} ({err.strerror})") from None
+    return None
+
+
+def _convert(key: str, raw: str, default):
+    """Environment string -> value of the same type as the option's default."""
+    var = f"YTM_{key.upper()}"
+    if isinstance(default, bool):
+        if raw.lower() in TRUE_WORDS:
+            return True
+        if raw.lower() in FALSE_WORDS:
+            return False
+        raise ConfigError(f"{var}={raw!r} is not valid: use true or false")
+    if isinstance(default, int):
+        try:
+            return int(raw)
+        except ValueError:
+            raise ConfigError(f"{var}={raw!r} is not a whole number") from None
+    return raw.lower() if key in OPTION_CHOICES else raw
+
+
+def load_options() -> dict:
+    """Option defaults, overridden by YTM_* environment variables."""
+    opt = dict(OPTION_DEFAULTS)
+    for key, default in OPTION_DEFAULTS.items():
+        raw = _env(key)
+        if raw is None or (not raw.strip() and not isinstance(default, str)):
+            continue  # unset, or empty for a number/yes-no option: keep the default
+        opt[key] = _convert(key, raw.strip(), default)
+    for key, (lo, hi) in OPTION_RANGES.items():
+        if not lo <= opt[key] <= hi:
+            raise ConfigError(f"YTM_{key.upper()}={opt[key]} is out of range: use a whole number from {lo} to {hi}")
+    for key, choices in OPTION_CHOICES.items():
+        if opt[key] not in choices:
+            raise ConfigError(f"YTM_{key.upper()}={opt[key]!r} is not valid: use one of {', '.join(choices)}")
+    if opt["ma_url"]:
+        check_url("YTM_MA_URL", opt["ma_url"], ("http",), "http://192.168.1.10:8095")
+    return opt
+
+
+def check_url(var: str, url: str, schemes: tuple, example: str) -> None:
+    """Raise ConfigError unless url is <scheme>://host[:port] with an allowed scheme."""
+    try:
+        u = urllib.parse.urlparse(url)
+        _ = u.port  # raises ValueError for a non-numeric or out-of-range port
+        ok = u.scheme in schemes and bool(u.hostname)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ConfigError(f"{var}={url!r} is not a valid address: use the form {example}")
+
+
+def parse_networks(spec: str) -> list:
+    """Comma-separated addresses or CIDRs (YTM_ALLOWED_NETWORKS) -> list of networks."""
+    nets = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            raise ConfigError(f"YTM_ALLOWED_NETWORKS: {part!r} is not an IP address or network "
+                              "(examples: 192.168.1.17, 192.168.1.0/24)") from None
+    return nets
 
 
 def iso_now() -> str:
@@ -156,24 +263,27 @@ class State:
 
 # --------------------------------------------------------------------------- Home Assistant
 class HomeAssistant:
-    def __init__(self, notify_service: str, t: Translator) -> None:
-        self.t = t
-        self.token = os.environ.get("SUPERVISOR_TOKEN", "")
-        if not self.token:
-            try:
-                with open("/run/s6/container_environment/SUPERVISOR_TOKEN", encoding="utf-8") as fh:
-                    self.token = fh.read().strip()
-            except OSError:
-                pass
-        if not self.token:
-            log.warning("No SUPERVISOR_TOKEN – sensor and notifications in Home Assistant unavailable")
-        self.notify_service = (notify_service or "").strip()
+    """Publishes sensor.ytm_cookie_sync. Notifications are left to Home Assistant automations on it."""
+
+    def __init__(self) -> None:
+        # Optional: YTM_HA_URL (e.g. http://192.168.1.10:8123) + YTM_HA_TOKEN (long-lived access token).
+        self.base = (_env("ha_url") or "").strip().rstrip("/")
+        self.token = (_env("ha_token") or "").strip()
+        if self.base:
+            check_url("YTM_HA_URL", self.base, ("http", "https"), "http://192.168.1.10:8123")
+        if self.base and self.token:
+            log.info("Home Assistant API: %s", self.base)
+        elif self.base or self.token:
+            log.warning("Set both YTM_HA_URL and YTM_HA_TOKEN – sensor in Home Assistant disabled")
+            self.token = ""
+        else:
+            log.info("Home Assistant not configured (YTM_HA_URL / YTM_HA_TOKEN) – no sensor")
 
     def _call(self, method: str, path: str, body: dict | None = None) -> None:
         if not self.token:
             return
         req = urllib.request.Request(
-            f"http://supervisor/core/api/{path}",
+            f"{self.base}/api/{path}",
             data=json.dumps(body or {}).encode(),
             method=method,
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
@@ -201,7 +311,7 @@ class HomeAssistant:
         """True if Home Assistant no longer knows the sensor (e.g. after an HA restart)."""
         if not self.token:
             return False
-        req = urllib.request.Request("http://supervisor/core/api/states/sensor.ytm_cookie_sync",
+        req = urllib.request.Request(f"{self.base}/api/states/sensor.ytm_cookie_sync",
                                      headers={"Authorization": f"Bearer {self.token}"})
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -212,21 +322,6 @@ class HomeAssistant:
         except (urllib.error.URLError, OSError):
             return False  # Home Assistant not reachable right now – try again later
 
-    def notify(self, title: str, message: str) -> None:
-        stamp = datetime.now(TZ).strftime(self.t("stamp"))
-        self._call("POST", "services/persistent_notification/create",
-                   {"notification_id": "ytm_cookie_sync", "title": title, "message": f"**{stamp}**\n\n{message}"})
-        if self.notify_service:
-            svc = self.notify_service.replace("notify.", "", 1)
-            # No deep link on purpose: the iOS companion app does not reliably open app/ingress
-            # pages from notifications. The message points to the sidebar instead.
-            self._call("POST", f"services/notify/{svc}", {
-                "title": title, "message": f"{stamp}: {message}{self.t('notify_suffix')}",
-                "data": {"tag": "ytm_cookie_sync"}})
-
-    def dismiss(self) -> None:
-        self._call("POST", "services/persistent_notification/dismiss", {"notification_id": "ytm_cookie_sync"})
-
 
 # --------------------------------------------------------------------------- Music Assistant
 class MAError(Exception):
@@ -236,14 +331,16 @@ class MAError(Exception):
 class MusicAssistant:
     def __init__(self, url: str, token: str) -> None:
         u = urllib.parse.urlparse(url)
-        self.host = u.hostname or "d5369777-music-assistant"
+        self.host = u.hostname or ""
         self.port = u.port or 8095
         self.token = token
 
     def call(self, commands: list[tuple[str, dict]], timeout: float = 180) -> list:
         """Run commands sequentially within one authenticated websocket session."""
+        if not self.host:
+            raise MAError("No Music Assistant address configured (YTM_MA_URL)")
         if not self.token:
-            raise MAError("No Music Assistant token configured (option ma_token)")
+            raise MAError("No Music Assistant token configured (YTM_MA_TOKEN)")
         try:
             ws = WSClient(self.host, self.port, "/ws", timeout=timeout)
         except OSError as err:
@@ -528,9 +625,10 @@ def deep_check(cookie: str, ua: str, lang: str = "en-US") -> bool | None:
     return None
 
 
-# --------------------------------------------------------------------------- ingress web server
+# --------------------------------------------------------------------------- web panel server
 class Handler(http.server.SimpleHTTPRequestHandler):
     service = None  # type: Service
+    allowed_networks: list = []
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=NOVNC_DIR, **kwargs)
@@ -539,9 +637,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return
 
     def _allowed(self) -> bool:
-        if self.client_address[0] in (INGRESS_PROXY_IP, "127.0.0.1"):
+        try:
+            ip = ipaddress.ip_address(self.client_address[0])
+            if getattr(ip, "ipv4_mapped", None):
+                ip = ip.ipv4_mapped
+        except ValueError:
+            ip = None
+        if ip is not None and (ip.is_loopback or any(ip in net for net in self.allowed_networks)):
             return True
-        self.send_error(403, "Only reachable through Home Assistant ingress")
+        log.warning("Rejected web panel request from %s (not in YTM_ALLOWED_NETWORKS)", self.client_address[0])
+        self.send_error(403, "Client not in YTM_ALLOWED_NETWORKS")
         return False
 
     def do_GET(self):
@@ -630,13 +735,18 @@ class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 # --------------------------------------------------------------------------- service
 class Service:
     def __init__(self) -> None:
-        with open(OPTIONS_FILE, encoding="utf-8") as fh:
-            self.opt = json.load(fh)
+        self.opt = load_options()
         setup_logging(self.opt.get("log_level", "info"))
         self.language = self.opt.get("language", "en")
-        self.t = Translator(self.language)
+        self.t = Translator(self.language, (_env("panel_url") or "").strip())
+        Handler.allowed_networks = parse_networks(_env("allowed_networks") or DEFAULT_ALLOWED)
+        self.http_port = self.opt["http_port"]
+        log.info("Web panel on port %d, allowed networks: %s", self.http_port,
+                 ", ".join(str(n) for n in Handler.allowed_networks))
+        if not self.opt.get("ma_url") or not self.opt.get("ma_token"):
+            log.error("YTM_MA_URL and YTM_MA_TOKEN must be set – Music Assistant calls will fail")
         self.state = State()
-        self.ha = HomeAssistant(self.opt.get("notify_service", ""), self.t)
+        self.ha = HomeAssistant()
         self.ma = MusicAssistant(self.opt.get("ma_url", ""), self.opt.get("ma_token", ""))
         self.browser = Browser(self.language)
         self.commands: queue.Queue = queue.Queue()
@@ -652,7 +762,7 @@ class Service:
         self.next_sensor_check = time.time() + 60
 
     # ---- helpers
-    def set_status(self, status: str, message: str, notify: str | None = None) -> None:
+    def set_status(self, status: str, message: str) -> None:
         changed = status != self.state["status"] or message != self.state["message"]
         self.state["status"], self.state["message"] = status, message
         self.state.save()
@@ -660,10 +770,6 @@ class Service:
         if changed:
             level = logging.INFO if status in ("ok", "dry_run", "login_mode", "refreshing") else logging.WARNING
             log.log(level, "Status %s: %s", status, message)
-        if notify:
-            self.ha.notify(notify, message)
-        elif status == "ok":
-            self.ha.dismiss()
 
     def status_payload(self) -> dict:
         d = self.state.public()
@@ -753,8 +859,7 @@ class Service:
             self.state["next_attempt_ts"] = now + LOGIN_REQUIRED_RECHECK
             self.state["last_refresh_result"] = "browser session signed out"
             hint = self.t("consent_hint") if exp["consent"] else ""
-            self.set_status("login_required", self.t("login_required", hint=hint),
-                            notify=self.t("login_required_title"))
+            self.set_status("login_required", self.t("login_required", hint=hint))
             return
         self.state["browser_session"] = "signed in"
         if self.dry_run:
@@ -795,7 +900,7 @@ class Service:
         self.state["last_refresh_result"] = msg
         if n >= self.max_retries:
             self.state["next_attempt_ts"] = time.time() + 6 * 3600
-            self.set_status("error", self.t("fail_final", n=n, msg=msg), notify=self.t("fail_final_title"))
+            self.set_status("error", self.t("fail_final", n=n, msg=msg))
             self.state["retries"] = 0
         else:
             wait = BACKOFF[min(n - 1, len(BACKOFF) - 1)]
@@ -857,19 +962,12 @@ class Service:
         self.state["last_browser_ts"] = time.time()
         if self.state["browser_session"] == "signed in":
             self.state["next_attempt_ts"] = 0
-            self.ha.dismiss()
         else:
-            hint = self.t("consent_hint") if exp["consent"] else ""
-            self.ha.notify(self.t("login_not_detected_title"), self.t("login_not_detected", hint=hint))
+            log.warning("No valid YouTube Music sign-in found in the app browser%s",
+                        " (consent page)" if exp["consent"] else "")
         self.state.save()
         self.ha.set_sensor(self.state)
         return exp
-
-    def stdin_reader(self) -> None:
-        for line in sys.stdin:
-            line = line.strip().strip('"')
-            if line:
-                self.commands.put(line)
 
     def _tick(self, cmd: str | None, next_check: float) -> tuple[str | None, float]:
         """Background duties: MA restart detection and automatic sign-in completion."""
@@ -909,9 +1007,8 @@ class Service:
         log.info("YTM Cookie Sync starting – check interval %d min, deep check %s h, dry_run=%s, language=%s",
                  self.interval // 60, self.deep_hours or "off", self.dry_run, self.language)
         Handler.service = self
-        server = ThreadingServer(("0.0.0.0", HTTP_PORT), Handler)
+        server = ThreadingServer(("0.0.0.0", self.http_port), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        threading.Thread(target=self.stdin_reader, daemon=True).start()
         signal.signal(signal.SIGTERM, lambda *_: self.commands.put("__stop__"))
         next_check = time.time() + 20
         while True:
@@ -938,4 +1035,9 @@ class Service:
 
 
 if __name__ == "__main__":
-    Service().run()
+    try:
+        service = Service()
+    except ConfigError as cfg_err:
+        print(f"Configuration error: {cfg_err}", file=sys.stderr)
+        sys.exit(1)
+    service.run()

@@ -1,0 +1,2 @@
+# Check out text files with LF on every platform (run.sh must have LF inside the container)
+* text=auto eol=lf

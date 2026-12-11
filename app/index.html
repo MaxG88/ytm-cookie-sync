@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YTM Login</title>
+<title>YTM Cookie Sync</title>
 <style>
   body{margin:0;font:14px/1.4 system-ui,sans-serif;background:#111;color:#ddd}
   header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;background:#1c1c1c}
@@ -46,7 +46,7 @@ function labels(){
   document.getElementById('s_details').textContent = L.details;
 }
 labels();
-// ingress base path (…/api/hassio_ingress/<token>/)
+// base path of the panel ("/" or a reverse-proxy sub-path)
 const base = location.pathname.replace(/[^/]*$/, '');
 const vnc = document.getElementById('vnc');
 let shown = false, autoStarted = false;
